@@ -1,5 +1,22 @@
 # Project progress
 
+## Private screenshots, 2026-12-26
+
+Mike approved moving report images out of public storage. Preflight found
+zero existing reports, legacy screenshot links and related attachments.
+Updated `zeka-oyunlari.php` and `SECURITY.md` for private file storage,
+reviewer permissions, cleanup and rollback. The existing anonymous admission
+and disabled account features remain unchanged. Reviewed both admission
+hooks, the authenticated-only image action and permanent deletion hook.
+
+Verified PHP syntax, generated and rendered form JavaScript, the 82 admission
+checks, 15 new private screenshot checks, security invariants, 43 mirror checks,
+50 listing checks and 9,721 guide assertions. A loopback multipart fixture
+also verified private image bytes, access denials and response headers.
+Live rollout and acceptance are tracked separately in the website maintenance
+records under security-scans/decisions-20261226. Keep live notices free of
+report contents and credentials.
+
 ## Game descriptions and description-page links — 2026-11-13
 
 Request: Add clear game instructions, rules and educational benefits, with a description-page link beneath every game. User approved implementation and narrowed the scope to Asker's games.

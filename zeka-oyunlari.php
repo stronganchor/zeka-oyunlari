@@ -3,7 +3,7 @@
  * Plugin Name: Zekâ Oyunları
  * Plugin URI: https://github.com/stronganchor/zeka-oyunlari
  * Description: Simple modular game framework for zekâ.com so kids can publish WordPress-based games and share them with friends.
- * Version: 1.6.03.asker.arslan
+ * Version: 1.6.04.asker.arslan
  * Update URI: https://github.com/stronganchor/zeka-oyunlari
  * Author: Anadolu Tasarım
  * Author URI: https://github.com/stronganchor/zeka-oyunlari
@@ -16,7 +16,7 @@ if (!defined('ABSPATH')) {
 	exit;
 }
 
-define('ZO_PLUGIN_VERSION', '1.6.03.asker.arslan');
+define('ZO_PLUGIN_VERSION', '1.6.04.asker.arslan');
 define('ZO_PLUGIN_FILE', __FILE__);
 define('ZO_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('ZO_PLUGIN_URL', plugin_dir_url(__FILE__));
@@ -12812,7 +12812,7 @@ function zo_format_game_report_for_codex($post_id) {
 		'browser' => get_post_meta($post_id, '_zo_report_browser', true),
 		'language' => get_post_meta($post_id, '_zo_report_language', true),
 		'message' => wp_strip_all_tags($post->post_content),
-		'has_screenshot' => $screenshot_id > 0,
+		'has_screenshot' => $screenshot_id > 0 || get_post_meta($post_id, '_zo_private_screenshot', true) === '1',
 		'screenshot_id' => $screenshot_id,
 		'edit_url' => get_edit_post_link($post_id, ''),
 	);
@@ -12891,6 +12891,101 @@ function zo_append_codex_game_report_mirror($post_id) {
 
 	zo_write_codex_game_report_snapshot(50);
 }
+
+// Store report images beside the private report mirror. Never create a media URL,
+// attachment, thumbnail or public temporary copy. Paths contain no client input.
+function zo_private_screenshot_path($id, $create = false) {
+	if ((int) $id < 1) {
+		return '';
+	}
+	$dir = $create ? zo_prepare_codex_report_mirror_dir() : zo_get_codex_report_mirror_dir();
+	if (is_wp_error($dir) || !$dir || is_link($dir) || !is_dir($dir)) {
+		return '';
+	}
+	$real = realpath($dir);
+	if ($real === false) {
+		return '';
+	}
+	foreach (zo_get_public_report_mirror_roots() as $root) {
+		if (zo_report_mirror_path_is_within($real, realpath($root) ?: $root)) {
+			return '';
+		}
+	}
+	$dir = $real . '/screenshots';
+	if ($create && !is_dir($dir)) {
+		@mkdir($dir, 0700);
+	}
+	if (is_link($dir) || !is_dir($dir) || realpath($dir) !== $real . DIRECTORY_SEPARATOR . 'screenshots') {
+		return '';
+	}
+	if (DIRECTORY_SEPARATOR === '/' && (fileperms($dir) & 0077)) {
+		return '';
+	}
+	$path = $dir . '/report-' . (int) get_current_blog_id() . '-' . (int) $id . '.bin';
+	return is_link($path) ? '' : $path;
+}
+
+function zo_store_report_screenshot($id, $file) {
+	if (!zo_game_report_screenshot_is_allowed($file) || !is_uploaded_file($file['tmp_name'])) {
+		return false;
+	}
+	$path = zo_private_screenshot_path($id, true);
+	$bytes = @file_get_contents($file['tmp_name'], false, null, 0, 1048577);
+	if (!$path || !$bytes || strlen($bytes) > 1048576 || strlen($bytes) !== (int) $file['size']) {
+		return false;
+	}
+	$handle = @fopen($path, 'xb');
+	if (!$handle) {
+		return false;
+	}
+	$ok = @chmod($path, 0600) && fwrite($handle, $bytes) === strlen($bytes);
+	$ok = fclose($handle) && $ok;
+	if (!$ok || !update_post_meta($id, '_zo_private_screenshot', '1')) {
+		@unlink($path);
+		return false;
+	}
+	return true;
+}
+
+function zo_can_read_report_screenshot($id) {
+	return $id > 0 && get_post_type($id) === 'zo_game_report' &&
+		current_user_can('read_private_posts') && current_user_can('edit_post', $id) &&
+		get_post_meta($id, '_zo_private_screenshot', true) === '1';
+}
+
+function zo_serve_report_screenshot() {
+	nocache_headers();
+	header('Cache-Control: private, no-store, max-age=0');
+	$id = isset($_GET['report']) && is_string($_GET['report']) ? absint($_GET['report']) : 0;
+	if (!zo_can_read_report_screenshot($id) || !check_admin_referer('zo_report_image_' . $id)) {
+		wp_die('Unavailable', '', array('response' => 403));
+	}
+	$path = zo_private_screenshot_path($id);
+	$bytes = $path && is_file($path) ? @file_get_contents($path, false, null, 0, 1048577) : false;
+	$info = $bytes && strlen($bytes) <= 1048576 ? @getimagesizefromstring($bytes) : false;
+	if (!$info || !in_array($info['mime'], array('image/png', 'image/jpeg'), true)) {
+		wp_die('Unavailable', '', array('response' => 404));
+	}
+	header('Content-Type: ' . $info['mime']);
+	header('X-Content-Type-Options: nosniff');
+	header("Content-Security-Policy: default-src 'none'; sandbox");
+	header('Referrer-Policy: no-referrer');
+	header('Content-Disposition: inline; filename="screenshot.' . ($info['mime'] === 'image/png' ? 'png' : 'jpg') . '"');
+	echo $bytes;
+	exit;
+}
+add_action('admin_post_zo_report_screenshot', 'zo_serve_report_screenshot');
+
+function zo_remove_deleted_report_screenshot($id, $post) {
+	if ($post->post_type === 'zo_game_report') {
+		$path = zo_private_screenshot_path($id);
+		if ($path && is_file($path)) {
+			wp_delete_file($path);
+		}
+	}
+}
+add_action('deleted_post', 'zo_remove_deleted_report_screenshot', 10, 2);
+
 
 function zo_game_report_global_rate_limit() {
 	$limit = apply_filters('zo_game_report_global_rate_limit', 30);
@@ -13161,43 +13256,8 @@ function zo_handle_game_report_submission() {
 		exit;
 	}
 
-	if ($has_screenshot) {
-		require_once ABSPATH . 'wp-admin/includes/file.php';
-		require_once ABSPATH . 'wp-admin/includes/image.php';
-
-		$upload = wp_handle_upload(
-			$screenshot_file,
-			array(
-				'test_form' => false,
-				'mimes'     => array('jpg' => 'image/jpeg', 'jpeg' => 'image/jpeg', 'png' => 'image/png'),
-			)
-		);
-
-		if (!empty($upload['file']) && empty($upload['error'])) {
-			$attachment_id = wp_insert_attachment(
-				wp_slash(
-					array(
-						'post_mime_type' => $upload['type'],
-						'post_title'     => 'Game report screenshot',
-						'post_content'   => '',
-						'post_status'    => 'private',
-					)
-				),
-				$upload['file'],
-				$post_id
-			);
-
-			if (!is_wp_error($attachment_id) && $attachment_id > 0) {
-				wp_update_attachment_metadata($attachment_id, wp_generate_attachment_metadata($attachment_id, $upload['file']));
-				if (!update_post_meta($post_id, '_zo_report_screenshot_id', (int) $attachment_id)) {
-					wp_delete_attachment($attachment_id, true);
-				}
-			} else {
-				wp_delete_file($upload['file']);
-			}
-		} elseif (!empty($upload['error'])) {
-			update_post_meta($post_id, '_zo_report_screenshot_error', sanitize_text_field($upload['error']));
-		}
+	if ($has_screenshot && !zo_store_report_screenshot($post_id, $screenshot_file)) {
+		update_post_meta($post_id, '_zo_report_screenshot_error', 'Screenshot unavailable.');
 	}
 
 	zo_append_codex_game_report_mirror($post_id);
@@ -13235,8 +13295,13 @@ function zo_render_game_report_meta_box($post) {
 		'Language'     => get_post_meta($post->ID, '_zo_report_language', true),
 		'User agent'   => get_post_meta($post->ID, '_zo_report_user_agent', true),
 	);
-	$screenshot_id = (int) get_post_meta($post->ID, '_zo_report_screenshot_id', true);
-	$screenshot_url = $screenshot_id > 0 ? wp_get_attachment_url($screenshot_id) : '';
+	$screenshot_url = '';
+	if (zo_can_read_report_screenshot($post->ID)) {
+		$screenshot_url = add_query_arg(
+			array('action' => 'zo_report_screenshot', 'report' => $post->ID, '_wpnonce' => wp_create_nonce('zo_report_image_' . $post->ID)),
+			admin_url('admin-post.php')
+		);
+	}
 	$screenshot_error = get_post_meta($post->ID, '_zo_report_screenshot_error', true);
 
 	wp_nonce_field('zo_save_game_report_status', 'zo_report_status_nonce');

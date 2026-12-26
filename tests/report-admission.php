@@ -142,15 +142,10 @@ function update_post_meta($id, $key, $value) {
 	$GLOBALS['wpdb']->rows[$id]['meta_input'][$key] = $value;
 	return 1;
 }
-function wp_handle_upload($file, $overrides) {
+function zo_store_report_screenshot($id, $file) {
 	$GLOBALS['upload_calls']++;
-	return array('file' => 'fixture-upload.png', 'type' => 'image/png');
+	return !$GLOBALS['attachment_fails'] && update_post_meta($id, '_zo_private_screenshot', '1');
 }
-function wp_insert_attachment($data, $file, $parent) { return $GLOBALS['attachment_fails'] ? new WP_Error('attachment') : 501; }
-function wp_generate_attachment_metadata($id, $file) { return array(); }
-function wp_update_attachment_metadata($id, $meta) { return true; }
-function wp_delete_attachment($id, $force) { $GLOBALS['deleted_attachments'][] = $id; }
-function wp_delete_file($path) { $GLOBALS['deleted_files'][] = $path; }
 
 $source = file_get_contents(dirname(__DIR__) . '/zeka-oyunlari.php');
 $start = strpos($source, 'function zo_game_report_global_rate_limit()');
@@ -328,11 +323,11 @@ try {
 		check(strpos($GLOBALS['redirect'], 'report_error=rate') !== false, $failure . ' returns a rejection');
 	}
 	reset_fixture(); $_FILES['zo_screenshot'] = $file; $GLOBALS['attachment_fails'] = true; submit_handler();
-	check($GLOBALS['upload_calls'] === 1 && $GLOBALS['deleted_files'] === array('fixture-upload.png'), 'failed attachment deletes uploaded file');
+	check($GLOBALS['upload_calls'] === 1 && isset($GLOBALS['wpdb']->rows[1]['meta_input']['_zo_report_screenshot_error']), 'private storage failure preserves report and marks screenshot unavailable');
 	reset_fixture(); $_FILES['zo_screenshot'] = $file; $GLOBALS['attachment_meta_fails'] = true; submit_handler();
-	check($GLOBALS['deleted_attachments'] === array(501), 'failed report attachment link removes attachment and its files');
+	check(!isset($GLOBALS['wpdb']->rows[1]['meta_input']['_zo_private_screenshot']), 'failed link does not advertise a screenshot');
 	reset_fixture(); $_FILES['zo_screenshot'] = $file; submit_handler();
-	check($GLOBALS['upload_calls'] === 1 && $GLOBALS['wpdb']->rows[1]['meta_input']['_zo_report_screenshot_id'] === 501, 'valid admitted screenshot is attached to its private report');
+	check($GLOBALS['upload_calls'] === 1 && $GLOBALS['wpdb']->rows[1]['meta_input']['_zo_private_screenshot'] === '1', 'valid admitted screenshot stored privately');
 	echo 'PASS: ' . $checks . " report admission, concurrency and failure checks\n";
 } finally {
 	unlink($png);

@@ -51,9 +51,16 @@ $require_text("post_date_gmt > %s", 'Global and per-peer budgets must read fresh
 $require_text("'_zo_report_peer_hash'", 'The per-peer admission budget must remain persisted privately.');
 $require_text("'_zo_report_duplicate_hash'", 'Duplicate admission must remain persisted privately.');
 $require_text('zo_game_report_storage_cap()', 'The public report handler must retain its total storage cap.');
+$require_text("add_action('admin_post_zo_report_screenshot', 'zo_serve_report_screenshot')", 'The reviewer image action must require login.');
+$reports = substr($source, strpos($source, 'function zo_private_screenshot_path('),
+    strpos($source, 'function zo_add_game_report_meta_box(') - strpos($source, 'function zo_private_screenshot_path('));
+if (strpos($source, 'admin_post_nopriv_zo_report_screenshot') !== false ||
+    strpos($reports, 'wp_handle_upload(') !== false || strpos($reports, 'wp_insert_attachment(') !== false) {
+    $failures[] = 'Report images must not be public WordPress uploads.';
+}
 $handler_start = strpos($source, 'function zo_handle_game_report_submission()');
 $admission_start = strpos($source, '$post_id = zo_insert_admitted_game_report(', $handler_start);
-$upload_start = strpos($source, 'wp_handle_upload(', $handler_start);
+$upload_start = strpos($source, 'zo_store_report_screenshot(', $handler_start);
 $admission_error = strpos($source, 'if (is_wp_error($post_id))', $admission_start);
 if ($handler_start === false || $admission_start === false || $upload_start === false ||
 	$admission_error === false || $admission_error > $upload_start || $admission_start > $upload_start) {
@@ -107,7 +114,7 @@ if (strpos($roster_source, '5549 tokens truncated') !== false) {
 	$failures[] = 'Roster 1000 must not contain a generated truncation marker in executable source.';
 }
 
-if (strpos($roster_source, '…5549 tokens truncated…') !== false) {
+if (strpos($roster_source, 'Ã¢â‚¬Â¦5549 tokens truncatedÃ¢â‚¬Â¦') !== false) {
 	$failures[] = 'Roster 1000 must not contain the Unicode form of the generated truncation marker.';
 }
 
